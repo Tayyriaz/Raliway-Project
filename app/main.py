@@ -1,8 +1,7 @@
 """
 FastAPI application main entry point
 """
-from fastapi import FastAPI
-from fastapi import Response
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -14,12 +13,11 @@ import tempfile
 import time
 import webbrowser
 
-from app.db import init_db
+from app.db import init_db, AsyncSessionLocal
 from app.routers import feedback, analytics
 from app.routers import auth as auth_router
 from app.sockets.events import sio
 from app.services.auth_service import ensure_admin_user, get_secret_key
-from app.db import AsyncSessionLocal
 import logging
 
 # Configure logging
@@ -28,7 +26,6 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -63,42 +60,35 @@ async def lifespan(app: FastAPI):
         print(f"Admin bootstrap error: {e}")
 
     # Optionally auto-open default browser to frontend once
-    # Controlled by env AUTO_OPEN_BROWSER (default: "1")
-    # Uses a temp lock file to avoid multiple openings with --reload
     try:
         if os.getenv("AUTO_OPEN_BROWSER", "1") == "1":
             lock_path = os.path.join(tempfile.gettempdir(), "mfap_browser_open.lock")
             should_open = True
-            # If lock file exists and is recent, skip
             if os.path.exists(lock_path):
                 try:
                     last_mtime = os.path.getmtime(lock_path)
-                    # Skip if opened within the last 120 seconds
                     if (time.time() - last_mtime) < 120:
                         should_open = False
                 except Exception:
                     pass
             if should_open:
-                # Touch/refresh lock
                 try:
                     with open(lock_path, "w", encoding="utf-8") as f:
                         f.write(str(time.time()))
                 except Exception:
                     pass
 
-                port = os.getenv("PORT", "8000")
+                port = os.environ.get("PORT", "8000")
                 url = f"http://localhost:{port}/"
                 threading.Timer(1.0, lambda: webbrowser.open(url)).start()
                 print(f"Opening browser at {url} ...")
     except Exception as e:
-        # Non-fatal if auto-open fails
         print(f"Auto-open browser skipped: {e}")
     
     yield
     
     # Shutdown
     print("Shutting down...")
-
 
 # Create FastAPI app
 app = FastAPI(
@@ -108,22 +98,15 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS configuration - secure for production
+# CORS configuration
 ALLOWED_ORIGINS = os.getenv(
     "ALLOWED_ORIGINS",
     "http://localhost:8000,http://127.0.0.1:8000"
 ).split(",")
-
-# In production, ALLOWED_ORIGINS should be set to your frontend domain(s)
-# Example: ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
-
-# Remove empty strings and strip whitespace
 ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS if origin.strip()]
 
-# Development: Allow localhost if not in production
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
 if ENVIRONMENT == "development":
-    # Add localhost variants for development
     localhost_variants = [
         "http://localhost:8000",
         "http://127.0.0.1:8000",
@@ -151,14 +134,13 @@ app.add_middleware(
     max_age=3600,
 )
 
-# Security middleware - Add rate limiting
+# Security middleware
 from app.middleware.security import (
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
     RequestLoggingMiddleware
 )
 
-# Order matters: RequestLogging first, then SecurityHeaders, then RateLimit
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
@@ -176,10 +158,9 @@ app.include_router(auth_router.router)
 frontend_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
 if os.path.exists(frontend_path):
     app.mount("/static", StaticFiles(directory=frontend_path), name="static")
-    
+
     @app.get("/staff", include_in_schema=False)
     async def serve_staff_login():
-        """Serve staff login page"""
         staff_path = os.path.join(frontend_path, "staff_login.html")
         if os.path.exists(staff_path):
             return FileResponse(staff_path)
@@ -187,58 +168,40 @@ if os.path.exists(frontend_path):
 
     @app.get("/", include_in_schema=False)
     async def serve_frontend():
-        """Serve frontend index.html"""
         index_path = os.path.join(frontend_path, "index.html")
         if os.path.exists(index_path):
             return FileResponse(index_path)
-        return {
-            "message": "Medical Feedback Analysis Platform API",
-            "version": "1.0.0",
-            "docs": "/docs"
-        }
+        return {"message": "Medical Feedback Analysis Platform API", "version": "1.0.0", "docs": "/docs"}
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def serve_favicon():
-        """Serve favicon if present; otherwise return 204 to avoid 404 noise"""
         icon_path = os.path.join(frontend_path, "favicon.ico")
         if os.path.exists(icon_path):
             return FileResponse(icon_path)
         return Response(status_code=204)
 else:
-    # Root endpoint (if frontend not found)
     @app.get("/")
     async def root():
-        """Root endpoint"""
-        return {
-            "message": "Medical Feedback Analysis Platform API",
-            "version": "1.0.0",
-            "docs": "/docs"
-        }
-
+        return {"message": "Medical Feedback Analysis Platform API", "version": "1.0.0", "docs": "/docs"}
 
 # Health check endpoint
 @app.get("/health")
 async def health_check():
-    """Health check endpoint"""
     return {"status": "healthy"}
-
 
 # Create ASGI application with Socket.IO
 asgi_app = socketio.ASGIApp(sio, app)
 
-
-# Export the ASGI app for uvicorn
-# Use 'asgi_app' when running with uvicorn to enable Socket.IO
-# Use 'app' if you only need FastAPI without Socket.IO
+# Export the ASGI app
 __all__ = ["app", "asgi_app"]
 
+# Run the app
 if __name__ == "__main__":
     import uvicorn
-    # Run with asgi_app to enable Socket.IO
+    port = int(os.environ.get("PORT", 8000))  # Railway PORT environment variable
     uvicorn.run(
         "app.main:asgi_app",
         host="0.0.0.0",
-        port=8000,
+        port=port,
         reload=True
     )
-
