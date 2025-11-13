@@ -18,7 +18,40 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 
 def get_secret_key() -> str:
-    return os.getenv("SECRET_KEY", "change-this-in-production")
+    """Get SECRET_KEY from environment, validate it's set properly"""
+    secret_key = os.getenv("SECRET_KEY")
+    
+    # Check if running in production (can check env or other indicators)
+    is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    
+    if not secret_key:
+        if is_production:
+            raise RuntimeError(
+                "SECRET_KEY environment variable must be set in production. "
+                "Generate a secure key: python -c 'import secrets; print(secrets.token_urlsafe(64))'"
+            )
+        # Development fallback with warning
+        import warnings
+        warnings.warn(
+            "SECRET_KEY not set. Using default (INSECURE). "
+            "Set SECRET_KEY in .env file for production.",
+            UserWarning
+        )
+        return "change-this-in-production"
+    
+    if secret_key == "change-this-in-production" and is_production:
+        raise RuntimeError(
+            "SECRET_KEY cannot be the default value in production. "
+            "Generate a secure key: python -c 'import secrets; print(secrets.token_urlsafe(64))'"
+        )
+    
+    if len(secret_key) < 32:
+        raise RuntimeError(
+            "SECRET_KEY must be at least 32 characters long for security. "
+            "Generate a secure key: python -c 'import secrets; print(secrets.token_urlsafe(64))'"
+        )
+    
+    return secret_key
 
 
 def hash_password(password: str) -> str:

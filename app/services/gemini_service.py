@@ -4,6 +4,7 @@ Gemini AI service for analyzing medical feedback
 import os
 import json
 import asyncio
+import logging
 from typing import Dict, Any, Optional
 from dotenv import load_dotenv
 import google.generativeai as genai
@@ -18,9 +19,18 @@ from app.utils.helpers import (
     format_error_response
 )
 
-load_dotenv()
+logger = logging.getLogger(__name__)
+
+# Load environment variables (only in development)
+# In production, use environment variables directly
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+if ENVIRONMENT == "development":
+    load_dotenv()
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+
+if not GOOGLE_API_KEY and ENVIRONMENT == "production":
+    logger.warning("GOOGLE_API_KEY not set - Gemini analysis will fail")
 
 if GOOGLE_API_KEY:
     genai.configure(api_key=GOOGLE_API_KEY)
@@ -66,8 +76,8 @@ class GeminiService:
             Dict containing analysis results or error information
         """
         if not self.model:
-            error_msg = "Gemini API not configured. Please set GOOGLE_API_KEY in .env"
-            print(f"❌ {error_msg}")
+            error_msg = "Gemini API not configured. Please set GOOGLE_API_KEY in environment"
+            logger.error(error_msg)
             return {
                 "error": error_msg
             }
@@ -91,17 +101,19 @@ class GeminiService:
             
             # Extract text from response
             response_text = response.text if hasattr(response, 'text') else str(response)
-            print(f"📥 Gemini API Response received (length: {len(response_text)} chars)")
+            logger.info(f"Gemini API Response received (length: {len(response_text)} chars)")
             
             # Parse JSON response
             analysis_data = parse_json_safely(response_text)
             
             if analysis_data:
-                print(f"✅ Successfully parsed Gemini response")
-                print(f"   Sentiment: {analysis_data.get('sentiment')}, Urgency: {analysis_data.get('urgency', {}).get('level') if isinstance(analysis_data.get('urgency'), dict) else 'N/A'}")
+                urgency_level = analysis_data.get('urgency', {}).get('level') if isinstance(analysis_data.get('urgency'), dict) else 'N/A'
+                logger.info(
+                    f"Successfully parsed Gemini response - "
+                    f"Sentiment: {analysis_data.get('sentiment')}, Urgency: {urgency_level}"
+                )
             else:
-                print(f"⚠️ Failed to parse JSON from Gemini response")
-                print(f"   First 200 chars: {response_text[:200]}")
+                logger.warning(f"Failed to parse JSON from Gemini response (first 200 chars: {response_text[:200]})")
             
             if not analysis_data:
                 # Retry with cleaned response

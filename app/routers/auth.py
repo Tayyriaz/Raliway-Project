@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from jose import jwt, JWTError
+import logging
 
 from app.db import get_db
 from app.services.auth_service import (
@@ -16,6 +17,8 @@ from app.services.auth_service import (
 )
 from app.models.user import User
 from app.deps import get_current_user_optional
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -61,9 +64,16 @@ async def register(
 
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
+    """Login endpoint - returns JWT token"""
     user = await get_user_by_email(db, payload.email)
     if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+        logger.warning(f"Failed login attempt for email: {payload.email}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials"
+        )
+    
+    logger.info(f"Successful login for user: {user.email} (role={user.role})")
     access_token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
     refresh_token = create_refresh_token({"sub": str(user.id)})
     return TokenResponse(access_token=access_token, refresh_token=refresh_token, role=user.role)

@@ -3,6 +3,7 @@ Feedback API routes
 """
 from typing import Optional, List
 from datetime import datetime
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from pydantic import BaseModel, Field, validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,8 @@ from app.services.feedback_service import FeedbackService
 from app.utils.helpers import validate_rating
 from app.deps import require_role
 from app.sockets.events import emit_new_feedback, emit_urgent_alert, emit_analysis_complete
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/feedback", tags=["feedback"])
 
@@ -116,28 +119,28 @@ async def create_feedback(
 async def analyze_feedback_background(feedback_id: int, db: AsyncSession):
     """Background task for analyzing feedback"""
     try:
-        print(f"🔄 Starting AI analysis for feedback {feedback_id}...")
+        logger.info(f"Starting AI analysis for feedback {feedback_id}...")
         analysis = await FeedbackService.analyze_feedback_async(db, feedback_id)
         
         if analysis:
-            print(f"✅ Analysis saved for feedback {feedback_id}")
-            print(f"   Sentiment: {analysis.sentiment}, Urgency: {analysis.urgency}")
+            logger.info(
+                f"Analysis saved for feedback {feedback_id} - "
+                f"Sentiment: {analysis.sentiment}, Urgency: {analysis.urgency}"
+            )
             
             # Emit analysis complete event
             await emit_analysis_complete(feedback_id, analysis)
             
             # Check if urgent and emit alert
             if analysis.urgency == "critical":
-                print(f"🚨 CRITICAL feedback detected: {feedback_id}")
+                logger.warning(f"CRITICAL feedback detected: {feedback_id}")
                 feedback = await FeedbackService.get_feedback_by_id(db, feedback_id)
                 if feedback:
                     await emit_urgent_alert(feedback, analysis)
         else:
-            print(f"⚠️ Analysis failed or returned None for feedback {feedback_id}")
+            logger.warning(f"Analysis failed or returned None for feedback {feedback_id}")
     except Exception as e:
-        print(f"❌ Error in background analysis for feedback {feedback_id}: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.error(f"Error in background analysis for feedback {feedback_id}: {e}", exc_info=True)
 
 
 @router.get("/all", response_model=dict, dependencies=[Depends(require_role("admin", "staff"))])
@@ -191,7 +194,7 @@ async def get_all_feedback(
                 feedback_list.append(feedback_dict)
             except Exception as e:
                 # Skip problematic feedback items
-                print(f"Error processing feedback {feedback.id}: {e}")
+                logger.error(f"Error processing feedback {feedback.id}: {e}", exc_info=True)
                 continue
         
         response = {
@@ -281,7 +284,7 @@ async def get_urgent_feedback(
                 }
                 feedback_list.append(feedback_dict)
             except Exception as e:
-                print(f"Error processing feedback {feedback.id}: {e}")
+                logger.error(f"Error processing feedback {feedback.id}: {e}", exc_info=True)
                 continue
         
         return {

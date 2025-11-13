@@ -18,17 +18,36 @@ from app.db import init_db
 from app.routers import feedback, analytics
 from app.routers import auth as auth_router
 from app.sockets.events import sio
-from app.services.auth_service import ensure_admin_user
+from app.services.auth_service import ensure_admin_user, get_secret_key
 from app.db import AsyncSessionLocal
+import logging
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown events"""
     # Startup
-    print("Initializing database...")
+    logger.info("Starting application...")
+    
+    # Validate SECRET_KEY on startup
+    try:
+        secret_key = get_secret_key()
+        logger.info("SECRET_KEY validated successfully")
+    except RuntimeError as e:
+        logger.error(f"SECRET_KEY validation failed: {e}")
+        raise
+    
+    # Initialize database
+    logger.info("Initializing database...")
     await init_db()
-    print("Database initialized successfully")
+    logger.info("Database initialized successfully")
 
     # Seed initial admin user if provided via env and no users exist
     try:
@@ -89,13 +108,63 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# CORS configuration - secure for production
+ALLOWED_ORIGINS = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:8000,http://127.0.0.1:8000"
+).split(",")
+
+# In production, ALLOWED_ORIGINS should be set to your frontend domain(s)
+# Example: ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
+
+# Remove empty strings and strip whitespace
+ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS if origin.strip()]
+
+# Development: Allow localhost if not in production
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+if ENVIRONMENT == "development":
+    # Add localhost variants for development
+    localhost_variants = [
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    for variant in localhost_variants:
+        if variant not in ALLOWED_ORIGINS:
+            ALLOWED_ORIGINS.append(variant)
+
+if not ALLOWED_ORIGINS:
+    raise RuntimeError(
+        "ALLOWED_ORIGINS must be set in production. "
+        "Example: ALLOWED_ORIGINS=https://yourdomain.com"
+    )
+
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure appropriately for production
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["X-Process-Time"],
+    max_age=3600,
+)
+
+# Security middleware - Add rate limiting
+from app.middleware.security import (
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+    RequestLoggingMiddleware
+)
+
+# Order matters: RequestLogging first, then SecurityHeaders, then RateLimit
+app.add_middleware(RequestLoggingMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(
+    RateLimitMiddleware,
+    requests_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
+    requests_per_hour=int(os.getenv("RATE_LIMIT_PER_HOUR", "1000"))
 )
 
 # Include routers

@@ -5,19 +5,58 @@ import socketio
 from typing import Optional
 from jose import jwt, JWTError
 import os
+import logging
 from app.models.feedback import Feedback
 from app.models.analysis import Analysis
+from app.services.auth_service import get_secret_key
 
-# Create Socket.IO server
+logger = logging.getLogger(__name__)
+
+# CORS configuration for Socket.IO - must match FastAPI CORS
+ALLOWED_ORIGINS = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:8000,http://127.0.0.1:8000"
+).split(",")
+
+# Remove empty strings and strip whitespace
+ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS if origin.strip()]
+
+# Development: Allow localhost if not in production
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+if ENVIRONMENT == "development":
+    localhost_variants = [
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    for variant in localhost_variants:
+        if variant not in ALLOWED_ORIGINS:
+            ALLOWED_ORIGINS.append(variant)
+
+if not ALLOWED_ORIGINS:
+    raise RuntimeError(
+        "ALLOWED_ORIGINS must be set for Socket.IO in production. "
+        "Example: ALLOWED_ORIGINS=https://yourdomain.com"
+    )
+
+# Create Socket.IO server with secure CORS
 sio = socketio.AsyncServer(
     async_mode='asgi',
-    cors_allowed_origins="*"  # Configure appropriately for production
+    cors_allowed_origins=ALLOWED_ORIGINS
 )
 
 # Store for connected clients (for broadcasting)
 connected_clients = set()
 STAFF_ROOM = "staff_room"
-SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production")
+
+# Use validated SECRET_KEY from auth_service
+# Will raise RuntimeError if not properly set in production
+try:
+    SECRET_KEY = get_secret_key()
+except RuntimeError as e:
+    logger.error(f"Socket.IO: SECRET_KEY validation failed: {e}")
+    raise
 
 
 @sio.event
@@ -36,14 +75,16 @@ async def connect(sid, environ, auth):
             if role in ("admin", "staff"):
                 await sio.enter_room(sid, STAFF_ROOM)
                 connected_clients.add(sid)
-                print(f"Staff connected: {sid} (role={role})")
+                logger.info(f"Staff connected: {sid} (role={role})")
                 await sio.emit('connected', {'message': 'Connected to staff updates'}, room=sid)
                 return
-    except JWTError:
-        pass
+    except JWTError as e:
+        logger.warning(f"Invalid JWT token in Socket.IO connection: {e}")
+    except Exception as e:
+        logger.error(f"Error during Socket.IO authentication: {e}")
 
     # No/invalid token → reject connection (patients don't need sockets)
-    print(f"Rejected socket connection (no/invalid auth): {sid}")
+    logger.info(f"Rejected socket connection (no/invalid auth): {sid}")
     await sio.disconnect(sid)
 
 
@@ -51,7 +92,7 @@ async def connect(sid, environ, auth):
 async def disconnect(sid):
     """Handle client disconnection"""
     connected_clients.discard(sid)
-    print(f"Client disconnected: {sid}")
+    logger.info(f"Client disconnected: {sid}")
 
 
 @sio.event
@@ -89,7 +130,7 @@ async def emit_new_feedback(feedback: Feedback):
     }
     
     await sio.emit('new_feedback', feedback_data, room=STAFF_ROOM)
-    print(f"Emitted new_feedback event for feedback {feedback.id}")
+    logger.info(f"Emitted new_feedback event for feedback {feedback.id}")
 
 
 async def emit_urgent_alert(feedback: Feedback, analysis: Analysis):
@@ -108,7 +149,7 @@ async def emit_urgent_alert(feedback: Feedback, analysis: Analysis):
     }
     
     await sio.emit('urgent_alert', alert_data, room=STAFF_ROOM)
-    print(f"Emitted urgent_alert for critical feedback {feedback.id}")
+    logger.info(f"Emitted urgent_alert for critical feedback {feedback.id}")
 
 
 async def emit_analysis_complete(feedback_id: int, analysis: Analysis):
@@ -122,11 +163,11 @@ async def emit_analysis_complete(feedback_id: int, analysis: Analysis):
     }
     
     await sio.emit('analysis_complete', analysis_data, room=STAFF_ROOM)
-    print(f"Emitted analysis_complete for feedback {feedback_id}")
+    logger.info(f"Emitted analysis_complete for feedback {feedback_id}")
 
 
 async def emit_dashboard_stats_update(stats: dict):
     """Emit dashboard stats update"""
     await sio.emit('dashboard_stats_update', stats, room=STAFF_ROOM)
-    print("Emitted dashboard_stats_update")
+    logger.info("Emitted dashboard_stats_update")
 

@@ -6,12 +6,13 @@ python -c "import secrets; print(secrets.token_urlsafe(64))"
 
 ## Features
 
-
 - **Feedback Submission**: Patients can submit feedback with ratings and comments
 - **AI Analysis**: Automatic sentiment analysis, emotion detection, and urgency classification using Google Gemini AI
-- **Real-time Alerts**: Socket.IO notifications for critical feedback
+- **Real-time Alerts**: Socket.IO notifications for critical feedback (staff-only)
 - **Analytics Dashboard**: Comprehensive analytics and trends for staff
 - **Staff Actions**: Track and manage feedback resolution
+- **Security**: JWT authentication, rate limiting, CORS protection, security headers
+- **Role-based Access**: Admin and staff roles with protected endpoints
 
 ## Quick Start (Windows / PowerShell)
 
@@ -24,8 +25,8 @@ python -c "import secrets; print(secrets.token_urlsafe(64))"
 
 2. Create a `.env` file in the project root (full example):
    ```env
-   # Core
-   SECRET_KEY=REPLACE_WITH_A_LONG_RANDOM_SECRET
+   # Core Configuration
+   SECRET_KEY=REPLACE_WITH_A_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS
    GOOGLE_API_KEY=YOUR_GOOGLE_API_KEY
    DATABASE_URL=postgresql+asyncpg://postgres:password@localhost/feedback_db
 
@@ -33,9 +34,27 @@ python -c "import secrets; print(secrets.token_urlsafe(64))"
    ADMIN_EMAIL=admin@example.com
    ADMIN_PASSWORD=StrongPass123
 
+   # Environment (development/production)
+   ENVIRONMENT=development
+
+   # CORS Configuration (comma-separated origins)
+   # Development: localhost is auto-added
+   # Production: Set to your frontend domain(s), e.g.:
+   # ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
+   ALLOWED_ORIGINS=http://localhost:8000,http://127.0.0.1:8000
+
+   # Rate Limiting
+   RATE_LIMIT_PER_MINUTE=60
+   RATE_LIMIT_PER_HOUR=1000
+
    # Local dev server behavior
    AUTO_OPEN_BROWSER=1
    PORT=8000
+   ```
+
+   **Generate SECRET_KEY**:
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(64))"
    ```
 
 3. Create the PostgreSQL database (via psql or pgAdmin):
@@ -122,6 +141,76 @@ app/
 ├── utils/               # Utilities
 └── db.py                # Database connection
 ```
+
+## 🚀 Free Deployment Options
+
+### Quick Start - Railway (Recommended)
+
+1. **Railway par account banayein:** https://railway.app
+2. **New Project → Deploy from GitHub** select karein
+3. **PostgreSQL add karein** (automatic setup)
+4. **Environment Variables add karein** (see DEPLOYMENT_GUIDE.md)
+5. **Deploy!** - Auto HTTPS + WebSocket support
+
+**Detailed Guide:** See [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for step-by-step instructions on:
+- Railway deployment
+- Render deployment  
+- Fly.io deployment
+- Common issues & solutions
+
+**Quick Deployment Files:**
+- `Procfile` - For Railway/Render
+- `Dockerfile` - For Docker-based platforms
+- `runtime.txt` - Python version specification
+
+## Production Deployment
+
+### Security Requirements
+
+1. **SECRET_KEY**: Must be at least 32 characters. Generate with:
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(64))"
+   ```
+
+2. **CORS**: Set `ALLOWED_ORIGINS` to your frontend domain(s):
+   ```env
+   ENVIRONMENT=production
+   ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
+   ```
+
+3. **Database**: Use a managed PostgreSQL database with:
+   - Strong passwords
+   - TLS/SSL connections
+   - Regular backups
+
+4. **HTTPS**: Always use HTTPS in production. Set up SSL/TLS certificates.
+
+5. **Environment Variables**: Never commit `.env` files. Use secure secret management.
+
+### Security Features Implemented
+
+- ✅ **JWT Authentication**: Secure token-based auth with expiration
+- ✅ **Rate Limiting**: Per-IP rate limiting (configurable)
+- ✅ **CORS Protection**: Whitelist-based CORS (not wildcard)
+- ✅ **Security Headers**: X-Content-Type-Options, X-Frame-Options, etc.
+- ✅ **Request Logging**: Structured logging for monitoring
+- ✅ **Input Validation**: Pydantic models validate all inputs
+- ✅ **Role-based Access**: Admin/staff role enforcement
+- ✅ **Socket.IO Authentication**: Only authenticated staff can connect
+- ✅ **Password Hashing**: Bcrypt with secure password storage
+
+### Production Checklist
+
+- [ ] Set `ENVIRONMENT=production` in `.env`
+- [ ] Generate and set strong `SECRET_KEY` (64+ characters)
+- [ ] Configure `ALLOWED_ORIGINS` for your domain(s)
+- [ ] Use managed PostgreSQL database
+- [ ] Set up HTTPS/SSL certificates
+- [ ] Configure proper logging (structured logs)
+- [ ] Set up monitoring and alerting
+- [ ] Review rate limits for your use case
+- [ ] Ensure admin user is created via `ADMIN_EMAIL`/`ADMIN_PASSWORD`
+- [ ] Disable auto-open browser: `AUTO_OPEN_BROWSER=0`
 
 Notes:
 - Frontend assets are served from `frontend/` at `/static` and `/` (index).
